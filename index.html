@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MZ Tournament Player List</title>
+    
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f2f5;
+            color: #1c1e21;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            background-color: #ffffff;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.1);
+            width: 95%;
+            max-width: 1000px;
+            text-align: center;
+        }
+
+        .container.full-width { max-width: 98%; }
+
+        input[type="text"], input[type="number"] {
+            padding: 12px;
+            width: 80%;
+            border-radius: 6px;
+            border: 1px solid #ddd;
+            margin-bottom: 10px;
+            outline: none;
+        }
+
+        button {
+            padding: 10px 20px;
+            background-color: #e94560;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+
+        button:hover { opacity: 0.8; }
+        .edit-btn { background-color: #f39c12; margin-right: 5px; }
+        .delete-btn { background-color: #d32f2f; }
+        .add-col-btn { background-color: #27ae60; margin-bottom: 10px; }
+        .add-table-btn { background-color: #3498db; }
+
+        #admin-controls {
+            display: none;
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 25px;
+            border: 1px solid #e1e4e8;
+        }
+
+        .dynamic-inputs {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            margin: 15px 0;
+        }
+
+        .dynamic-inputs input { width: 180px !important; }
+
+        .table-wrapper {
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 30px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10px;
+        }
+
+        th, td {
+            border: 1px solid #eee;
+            padding: 12px;
+            text-align: left;
+        }
+
+        th { background-color: #f8f9fa; color: #333; }
+        
+        .header-edit-btn { cursor: pointer; color: #e94560; margin-left: 8px; font-size: 14px; }
+    </style>
+</head>
+<body>
+
+<div class="container" id="main-container">
+    <div id="login-section">
+        <h2 id="login-title-display">Tournament ဝင်ရောက်ကြည့်ရှုရန်</h2>
+        <p id="login-desc-display">ကျေးဇူးပြု၍ Telegram Username ထည့်ပေးပါ</p>
+        <input type="text" id="username" placeholder="@username">
+        <br><br>
+        <button onclick="showTable()">ဝင်ရောက်မည်</button>
+    </div>
+
+    <div id="table-section" style="display:none;">
+        <h2 id="title-text">Tournament Dashboard</h2>
+
+        <div id="admin-controls">
+            <h3 style="color: #e94560;">Admin Panel</h3>
+            <div style="margin-bottom: 20px;">
+                <input type="text" id="edit-login-title" placeholder="Login ခေါင်းစဉ်">
+                <input type="text" id="edit-login-desc" placeholder="Login ဖော်ပြချက်">
+                <button onclick="updateLoginText()" style="background-color: #8e44ad;">Update UI Text</button>
+            </div>
+
+            <div style="border-top: 1px solid #ddd; padding-top: 15px;">
+                <input type="text" id="new-table-name" placeholder="ဇယားအသစ်အမည်" style="width: 250px;">
+                <button class="add-table-btn" onclick="createNewTable()">+ Create Table</button>
+            </div>
+            
+            <div id="admin-editor" style="margin-top: 20px; border: 1px dashed #ccc; padding: 15px; border-radius: 8px;">
+                <h4 id="editing-table-title" style="margin-top:0;">ပြင်ဆင်ရန် ဇယားကို အောက်တွင် ရွေးချယ်ပါ</h4>
+                <div id="editor-actions" style="display:none;">
+                    <input type="text" id="new-col-name" placeholder="Column အသစ်အမည်" style="width: 200px;">
+                    <button class="add-col-btn" onclick="addColumn()">+ Add Column</button>
+                    <div id="dynamic-form-fields" class="dynamic-inputs"></div>
+                    <input type="hidden" id="edit-row-index" value="">
+                    <button id="add-update-btn" onclick="saveData()">Add Data</button>
+                    <button onclick="clearForm()" style="background:#7f8c8d;">Clear/Cancel</button>
+                </div>
+            </div>
+        </div>
+        
+        <div id="tables-container"></div>
+        <button onclick="location.reload()" style="background:#333;">Logout</button>
+    </div>
+</div>
+
+<script>
+    const firebaseConfig = {
+        databaseURL: "https://mgzandiamondsshop-default-rtdb.firebaseio.com/"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    let tournamentData = [];
+    let isAdmin = false;
+    let currentActiveTableId = null;
+
+    function initApp() {
+        db.ref('loginSettings').on('value', (snapshot) => {
+            const data = snapshot.val();
+            if (data) {
+                document.getElementById('login-title-display').innerText = data.title;
+                document.getElementById('login-desc-display').innerText = data.desc;
+            }
+        });
+
+        db.ref('tournaments').on('value', (snapshot) => {
+            const data = snapshot.val();
+            // Convert Firebase object to array and keep keys
+            tournamentData = data ? Object.keys(data).map(key => ({...data[key], id: key})) : [];
+            renderAllTables();
+            if (currentActiveTableId) createInputs();
+        });
+    }
+
+    initApp();
+
+    function showTable() {
+        const username = document.getElementById('username').value.trim();
+        if (username !== "") {
+            isAdmin = (username === "@mgzan201");
+            document.getElementById('login-section').style.display = 'none';
+            document.getElementById('table-section').style.display = 'block';
+            if (isAdmin) document.getElementById('admin-controls').style.display = 'block';
+            renderAllTables();
+        } else {
+            alert("Username ထည့်ပါ");
+        }
+    }
+
+    function createNewTable() {
+        const title = document.getElementById('new-table-name').value.trim();
+        if (title) {
+            const newRef = db.ref('tournaments').push();
+            newRef.set({
+                title: title,
+                headers: ["No.", "Player Name", "Player ID", "Group Name"],
+                rows: []
+            });
+            document.getElementById('new-table-name').value = "";
+        }
+    }
+
+    function renderAllTables() {
+        const container = document.getElementById('tables-container');
+        container.innerHTML = "";
+
+        tournamentData.forEach(tableObj => {
+            let wrapper = document.createElement('div');
+            wrapper.className = "table-wrapper";
+            
+            let html = `<h3>${tableObj.title} ${isAdmin ? `<button onclick="deleteTable('${tableObj.id}')" class="delete-btn" style="padding:2px 5px; font-size:10px;">Delete Table</button>` : ''}</h3>`;
+            html += `<table><thead><tr>`;
+            
+            tableObj.headers.forEach((h, idx) => {
+                html += `<th>${h} ${isAdmin && idx !== 0 ? `<span class="header-edit-btn" onclick="editHeader('${tableObj.id}', ${idx})">✏️</span>` : ''}</th>`;
+            });
+            if (isAdmin) html += `<th>Actions</th>`;
+            html += `</tr></thead><tbody>`;
+
+            const rows = tableObj.rows || [];
+            rows.forEach((row, rIdx) => {
+                html += `<tr>`;
+                tableObj.headers.forEach((h, hIdx) => {
+                    html += `<td>${hIdx === 0 ? rIdx + 1 : (row[h] || "-")}</td>`;
+                });
+                if (isAdmin) {
+                    html += `<td>
+                        <button class="edit-btn" onclick="prepareEdit('${tableObj.id}', ${rIdx})">Edit</button>
+                        <button class="delete-btn" onclick="deleteRow('${tableObj.id}', ${rIdx})">Del</button>
+                    </td>`;
+                }
+                html += `</tr>`;
+            });
+
+            html += `</tbody></table>`;
+            if (isAdmin) html += `<button class="add-col-btn" onclick="setActiveTable('${tableObj.id}')" style="margin-top:10px;">Select to Edit Table</button>`;
+            
+            wrapper.innerHTML = html;
+            container.appendChild(wrapper);
+        });
+    }
+
+    function setActiveTable(id) {
+        currentActiveTableId = id;
+        const table = tournamentData.find(t => t.id === id);
+        document.getElementById('editing-table-title').innerText = "ပြင်ဆင်နေသည့်ဇယား: " + table.title;
+        document.getElementById('editor-actions').style.display = 'block';
+        createInputs();
+    }
+
+    function createInputs() {
+        const table = tournamentData.find(t => t.id === currentActiveTableId);
+        const container = document.getElementById('dynamic-form-fields');
+        container.innerHTML = "";
+        if(table && table.headers) {
+            table.headers.forEach((h, index) => {
+                if (index !== 0) {
+                    let input = document.createElement('input');
+                    input.type = "text";
+                    input.id = "input-" + h.replace(/\s+/g, '_');
+                    input.placeholder = h;
+                    container.appendChild(input);
+                }
+            });
+        }
+    }
+
+    function saveData() {
+        const table = tournamentData.find(t => t.id === currentActiveTableId);
+        const editRowIdx = document.getElementById('edit-row-index').value;
+        let newRow = {};
+
+        table.headers.forEach((h, i) => {
+            if (i !== 0) {
+                newRow[h] = document.getElementById("input-" + h.replace(/\s+/g, '_')).value || "-";
+            }
+        });
+
+        if (!table.rows) table.rows = [];
+
+        if (editRowIdx === "") {
+            table.rows.push(newRow);
+        } else {
+            table.rows[editRowIdx] = newRow;
+        }
+        
+        db.ref('tournaments/' + table.id).update({ rows: table.rows }).then(() => {
+            clearForm();
+        });
+    }
+
+    function prepareEdit(tableId, rIdx) {
+        setActiveTable(tableId);
+        const table = tournamentData.find(t => t.id === tableId);
+        table.headers.forEach((h, i) => {
+            if (i !== 0) {
+                document.getElementById("input-" + h.replace(/\s+/g, '_')).value = table.rows[rIdx][h] || "";
+            }
+        });
+        document.getElementById('edit-row-index').value = rIdx;
+        document.getElementById('add-update-btn').innerText = "Update Data";
+    }
+
+    function deleteRow(tableId, rIdx) {
+        if(confirm("Delete this row?")) {
+            const table = tournamentData.find(t => t.id === tableId);
+            table.rows.splice(rIdx, 1);
+            db.ref('tournaments/' + tableId).update({ rows: table.rows });
+        }
+    }
+
+    function deleteTable(id) {
+        if(confirm("ဇယားတစ်ခုလုံးကို ဖျက်မှာ သေချာပါသလား?")) {
+            db.ref('tournaments/' + id).remove();
+            if(currentActiveTableId === id) {
+                document.getElementById('editor-actions').style.display = 'none';
+                document.getElementById('editing-table-title').innerText = "ဇယားတစ်ခု ရွေးချယ်ပါ";
+            }
+        }
+    }
+
+    function clearForm() {
+        const table = tournamentData.find(t => t.id === currentActiveTableId);
+        if(table) {
+            table.headers.forEach((h, i) => {
+                if (i !== 0) {
+                    const input = document.getElementById("input-" + h.replace(/\s+/g, '_'));
+                    if(input) input.value = "";
+                }
+            });
+        }
+        document.getElementById('edit-row-index').value = "";
+        document.getElementById('add-update-btn').innerText = "Add Data";
+    }
+
+    function addColumn() {
+        const colName = document.getElementById('new-col-name').value.trim();
+        const table = tournamentData.find(t => t.id === currentActiveTableId);
+        if (colName && !table.headers.includes(colName)) {
+            table.headers.push(colName);
+            db.ref('tournaments/' + table.id).update({ headers: table.headers });
+            document.getElementById('new-col-name').value = "";
+        }
+    }
+
+    function updateLoginText() {
+        const title = document.getElementById('edit-login-title').value;
+        const desc = document.getElementById('edit-login-desc').value;
+        db.ref('loginSettings').set({ title, desc });
+        alert("Updated!");
+    }
+</script>
+
+</body>
+</html>
